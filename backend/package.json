@@ -1,0 +1,21 @@
+{
+  "name": "safar-saathi-backend",
+  "version": "1.0.0",
+  "private": true,
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "seed": "node src/utils/seed.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "mongoose": "^9.13.6",
+    "socket.io": "^4.8.1",
+    "zod": "^4.6.7"
+  }
+}
