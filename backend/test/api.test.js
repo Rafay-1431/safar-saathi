@@ -140,6 +140,46 @@ test("health reports MongoDB readiness with a service-unavailable status", async
   assert.equal(body.data.database, "disconnected");
 });
 
+test("request initialization failures retain CORS response headers", async () => {
+  const origin = "https://safar-saathi-frontend.vercel.app";
+  const previousCorsOrigin = process.env.CORS_ORIGIN;
+  process.env.CORS_ORIGIN = origin;
+  const initializationError = new Error("Database connection failed.");
+  initializationError.name = "MongooseServerSelectionError";
+  const initializationServer = createServer(
+    createApp(null, async () => {
+      throw initializationError;
+    }),
+  );
+  const initializationUrl = await new Promise((resolve, reject) => {
+    initializationServer.once("error", reject);
+    initializationServer.listen(0, () => {
+      resolve(`http://127.0.0.1:${initializationServer.address().port}`);
+    });
+  });
+
+  try {
+    const response = await fetch(`${initializationUrl}/api/auth/register`, {
+      method: "POST",
+      headers: { Origin: origin, "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("access-control-allow-origin"), origin);
+    assert.match((await response.json()).error, /MongoDB Atlas network access/);
+  } finally {
+    await new Promise((resolve, reject) => {
+      initializationServer.close((error) => (error ? reject(error) : resolve()));
+    });
+    if (previousCorsOrigin === undefined) {
+      delete process.env.CORS_ORIGIN;
+    } else {
+      process.env.CORS_ORIGIN = previousCorsOrigin;
+    }
+  }
+});
+
 test("community route submission validates Point and LineString coordinate ranges", async () => {
   await listening;
   const invalidPoint = await fetch(

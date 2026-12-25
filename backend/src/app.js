@@ -6,11 +6,19 @@ const createAuthRouter = require("./routes/auth");
 const createHazardsRouter = require("./routes/hazards");
 const createTransportRouter = require("./routes/transport");
 
-function createApp(io = null) {
+function createApp(io = null, initializeRequest = null) {
   const app = express();
   app.set("io", io);
   app.use(cors(getCorsOptions()));
   app.use(express.json({ limit: "32kb" }));
+
+  if (initializeRequest) {
+    app.use((req, _res, next) => {
+      Promise.resolve()
+        .then(() => initializeRequest(req))
+        .then(() => next(), next);
+    });
+  }
 
   app.get("/api/health", (_req, res) => {
     const databaseReady = mongoose.connection.readyState === 1;
@@ -39,6 +47,15 @@ function createApp(io = null) {
 
     if (error.type === "entity.too.large") {
       res.status(413).json({ success: false, error: "Request body exceeds 32 KB." });
+      return;
+    }
+
+    if (error.name === "MongooseServerSelectionError") {
+      console.error("MongoDB connection unavailable:", error);
+      res.status(503).json({
+        success: false,
+        error: "Database unavailable. Check MongoDB Atlas network access for this deployment.",
+      });
       return;
     }
 
