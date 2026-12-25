@@ -3,6 +3,7 @@ const { createHash } = require("node:crypto");
 const mongoose = require("mongoose");
 const { z } = require("zod");
 const Hazard = require("../models/Hazard");
+const { requireAdmin, requireAuth } = require("../middleware/requireAuth");
 const {
   classifyHazardTextWithMetadata,
   triageTextSchema,
@@ -39,6 +40,7 @@ const pointSchema = z
 const createHazardSchema = z
   .object({
     title: z.string().trim().min(3).max(160),
+    description: z.string().trim().max(1000).optional().default(""),
     type: z.enum(hazardTypes),
     severity: z.enum(severities),
     area: z.string().trim().min(1).max(100),
@@ -177,6 +179,8 @@ function createHazardsRouter() {
 
       const { days } = parsedQuery.data;
       const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+      const today = new Date();
+      today.setUTCHours(0, 0, 0, 0);
       const [result] = await Hazard.aggregate([
         { $match: { createdAt: { $gte: since } } },
         {
@@ -217,6 +221,29 @@ function createHazardsRouter() {
               { $group: { _id: "$severity", count: { $sum: 1 } } },
               { $sort: { _id: 1 } },
             ],
+            byArea: [
+              { $group: { _id: "$area", count: { $sum: 1 } } },
+              { $sort: { count: -1, _id: 1 } },
+              { $limit: 10 },
+            ],
+            dailyTrend: [
+              {
+                $group: {
+                  _id: {
+                    $dateToString: { format: "%Y-%m-%d", date: "$createdAt" },
+                  },
+                  reports: { $sum: 1 },
+                  resolved: {
+                    $sum: { $cond: [{ $eq: ["$status", "resolved"] }, 1, 0] },
+                  },
+                },
+              },
+              { $sort: { _id: 1 } },
+            ],
+            todayReports: [
+              { $match: { createdAt: { $gte: today } } },
+              { $count: "count" },
+            ],
           },
         },
       ]);
@@ -231,6 +258,9 @@ function createHazardsRouter() {
           resolved: totals.resolved || 0,
           byType: result.byType,
           bySeverity: result.bySeverity,
+          byArea: result.byArea,
+          dailyTrend: result.dailyTrend,
+          todayReports: result.todayReports[0]?.count || 0,
           windowDays: days,
         },
       });
@@ -260,6 +290,7 @@ function createHazardsRouter() {
   router.post(
     "/",
     writeLimiter,
+    requireAuth,
     asyncHandler(async (req, res) => {
       const parsedHazard = createHazardSchema.safeParse(req.body);
       if (!parsedHazard.success) {
@@ -271,6 +302,7 @@ function createHazardsRouter() {
         isAiClassified: false,
         status: "active",
         sourceType: "community",
+        reportedBy: req.auth.sub,
       });
       const io = req.app.get("io");
       if (io) {
@@ -284,10 +316,11 @@ function createHazardsRouter() {
   router.patch(
     "/:id/confirm",
     writeLimiter,
+    requireAuth,
     asyncHandler(async (req, res) => {
       const parsedId = idSchema.safeParse(req.params.id);
       const parsedKey = z.string().trim().min(8).max(128).safeParse(
-        req.get("x-client-key") || req.body?.clientKey,
+        req.auth.sub,
       );
 
       if (!parsedId.success) {
@@ -376,6 +409,8 @@ function createHazardsRouter() {
   router.patch(
     "/:id/resolve",
     writeLimiter,
+    requireAuth,
+    requireAdmin,
     asyncHandler(async (req, res) => {
       const parsedId = idSchema.safeParse(req.params.id);
       if (!parsedId.success) {
@@ -403,6 +438,7 @@ function createHazardsRouter() {
   router.post(
     "/simulation/start",
     writeLimiter,
+    requireAuth,
     asyncHandler(async (req, res) => {
       if (simulationRunning) {
         throw httpError(409, "A rush-hour simulation is already running.");
@@ -489,6 +525,7 @@ function createHazardsRouter() {
   router.post(
     "/simulation/reset",
     writeLimiter,
+    requireAuth,
     asyncHandler(async (req, res) => {
       if (simulationRunning) {
         throw httpError(409, "Wait for the rush-hour simulation to finish.");

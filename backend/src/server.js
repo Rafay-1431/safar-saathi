@@ -1,11 +1,15 @@
+require("dotenv").config();
+
 const { createServer } = require("node:http");
 const { Server } = require("socket.io");
 const mongoose = require("mongoose");
 const connectDB = require("./config/db");
 const { getSocketOptions } = require("./config/network");
+const { getJwtSecret } = require("./middleware/requireAuth");
 const createApp = require("./app");
 
 async function startServer() {
+  getJwtSecret();
   await connectDB();
 
   const app = createApp();

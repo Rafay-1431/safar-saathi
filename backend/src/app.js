@@ -2,6 +2,7 @@ const cors = require("cors");
 const express = require("express");
 const mongoose = require("mongoose");
 const { getCorsOptions } = require("./config/network");
+const createAuthRouter = require("./routes/auth");
 const createHazardsRouter = require("./routes/hazards");
 const createTransportRouter = require("./routes/transport");
 
@@ -22,6 +23,7 @@ function createApp(io = null) {
       },
     });
   });
+  app.use("/api/auth", createAuthRouter);
   app.use("/api/hazards", createHazardsRouter());
   app.use("/api/transport", createTransportRouter());
 

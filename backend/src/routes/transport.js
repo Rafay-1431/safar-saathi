@@ -1,9 +1,12 @@
 const express = require("express");
+const mongoose = require("mongoose");
 const { z } = require("zod");
 const createRateLimiter = require("../utils/rateLimiter");
 const CommunityRouteReport = require("../models/CommunityRouteReport");
+const SavedJourney = require("../models/SavedJourney");
 const Hazard = require("../models/Hazard");
 const TransportRoute = require("../models/TransportRoute");
+const { requireAuth } = require("../middleware/requireAuth");
 const { asyncHandler, httpError } = require("../utils/asyncHandler");
 
 const writeLimiter = createRateLimiter({
@@ -23,6 +26,13 @@ const verificationStatuses = [
   "under_review",
   "community_verified",
 ];
+const communityRouteFiltersSchema = z
+  .object({
+    status: z.enum(verificationStatuses).optional(),
+    page: z.coerce.number().int().min(1).max(10000).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(25),
+  })
+  .strict();
 
 const pointSchema = z
   .object({
@@ -78,6 +88,23 @@ const journeyPlanSchema = z
   .object({
     origin: z.string().trim().min(2).max(100),
     destination: z.string().trim().min(2).max(100),
+  })
+  .strict();
+const saveJourneySchema = z
+  .object({
+    origin: z.string().trim().min(2).max(100),
+    destination: z.string().trim().min(2).max(100),
+    mode: z.string().trim().min(2).max(100),
+    segments: z.array(z.string().trim().min(1).max(60)).min(1).max(8),
+    estimatedDurationMinutes: z.number().int().min(1).max(1440),
+    estimatedFarePKR: z
+      .object({
+        min: z.number().min(0).max(1000000),
+        max: z.number().min(0).max(1000000),
+      })
+      .strict()
+      .refine((fare) => fare.max >= fare.min),
+    estimateQuality: z.enum(["prototype", "demo"]).default("prototype"),
   })
   .strict();
 
@@ -144,9 +171,87 @@ function createTransportRouter() {
     }),
   );
 
+  router.get(
+    "/community-routes",
+    asyncHandler(async (req, res) => {
+      const parsedFilters = communityRouteFiltersSchema.safeParse(req.query);
+      if (!parsedFilters.success) {
+        throw httpError(400, parsedFilters.error.issues[0].message);
+      }
+
+      const { page, limit, ...filters } = parsedFilters.data;
+      const [routes, total] = await Promise.all([
+        CommunityRouteReport.find(filters)
+          .select("-submittedBy")
+          .sort({ createdAt: -1, _id: -1 })
+          .skip((page - 1) * limit)
+          .limit(limit),
+        CommunityRouteReport.countDocuments(filters),
+      ]);
+      res.json({
+        success: true,
+        data: routes,
+        pagination: {
+          page,
+          limit,
+          total,
+          pages: Math.ceil(total / limit),
+        },
+      });
+    }),
+  );
+
+  router.get(
+    "/saved-journeys",
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const journeys = await SavedJourney.find({ user: req.auth.sub })
+        .sort({ createdAt: -1, _id: -1 })
+        .limit(100);
+      res.json({ success: true, data: journeys });
+    }),
+  );
+
+  router.post(
+    "/saved-journeys",
+    writeLimiter,
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const parsed = saveJourneySchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw httpError(400, parsed.error.issues[0].message);
+      }
+      const journey = await SavedJourney.create({
+        ...parsed.data,
+        user: req.auth.sub,
+      });
+      res.status(201).json({ success: true, data: journey });
+    }),
+  );
+
+  router.delete(
+    "/saved-journeys/:id",
+    writeLimiter,
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (!mongoose.isValidObjectId(req.params.id)) {
+        throw httpError(400, "A valid saved journey ID is required.");
+      }
+      const journey = await SavedJourney.findOneAndDelete({
+        _id: req.params.id,
+        user: req.auth.sub,
+      });
+      if (!journey) {
+        throw httpError(404, "Saved journey not found.");
+      }
+      res.json({ success: true, data: { id: journey._id.toString() } });
+    }),
+  );
+
   router.post(
     "/community-routes",
     writeLimiter,
+    requireAuth,
     asyncHandler(async (req, res) => {
       const parsedReport = communityRouteSchema.safeParse(req.body);
       if (!parsedReport.success) {
@@ -157,6 +262,7 @@ function createTransportRouter() {
         ...parsedReport.data,
         trackingMode: "ESTIMATED",
         status: "community_submitted",
+        submittedBy: req.auth.sub,
       });
       res.status(201).json({ success: true, data: report });
     }),

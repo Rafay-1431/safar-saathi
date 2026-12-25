@@ -1,9 +1,20 @@
 const assert = require("node:assert/strict");
 const { createServer } = require("node:http");
 const { after, test } = require("node:test");
+const jwt = require("jsonwebtoken");
 const createApp = require("../src/app");
 
 process.env.GEMINI_API_KEY = "";
+process.env.JWT_SECRET = "test-jwt-secret-with-at-least-32-characters";
+const authToken = jwt.sign(
+  { sub: "507f1f77bcf86cd799439011", role: "citizen" },
+  process.env.JWT_SECRET,
+  { issuer: "safar-saathi" },
+);
+const authHeaders = {
+  "Content-Type": "application/json",
+  Authorization: `Bearer ${authToken}`,
+};
 
 const server = createServer(createApp());
 let baseUrl;
@@ -27,7 +38,7 @@ test("triage endpoint returns deterministic classification without a Gemini key"
   await listening;
   const response = await fetch(`${baseUrl}/api/hazards/triage`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: authHeaders,
     body: JSON.stringify({
       text: "University Road pe paani khara hai, traffic bilkul ruka hua hai.",
     }),
@@ -50,7 +61,7 @@ test("API rejects invalid filters and incomplete community route submissions", a
     `${baseUrl}/api/transport/community-routes`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders,
       body: JSON.stringify({
         routeName: "Incomplete Qingqi route",
         transportType: "qingqi",
@@ -64,6 +75,58 @@ test("API rejects invalid filters and incomplete community route submissions", a
   assert.equal(invalidRoute.status, 400);
   assert.equal((await invalidFilter.json()).success, false);
   assert.equal((await invalidRoute.json()).success, false);
+});
+
+test("authenticated writes reject requests without a bearer token", async () => {
+  await listening;
+  const responses = await Promise.all([
+    fetch(`${baseUrl}/api/hazards`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }),
+    fetch(`${baseUrl}/api/transport/community-routes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }),
+  ]);
+
+  assert.deepEqual(responses.map((response) => response.status), [401, 401]);
+});
+
+test("private account and saved-journey routes require authentication", async () => {
+  await listening;
+  const responses = await Promise.all([
+    fetch(`${baseUrl}/api/auth/me`),
+    fetch(`${baseUrl}/api/transport/saved-journeys`),
+  ]);
+
+  assert.deepEqual(responses.map((response) => response.status), [401, 401]);
+});
+
+test("saved journey input is validated before persistence", async () => {
+  await listening;
+  const response = await fetch(`${baseUrl}/api/transport/saved-journeys`, {
+    method: "POST",
+    headers: authHeaders,
+    body: JSON.stringify({ origin: "A", destination: "B" }),
+  });
+
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).success, false);
+});
+
+test("authentication rejects invalid account payloads without database access", async () => {
+  await listening;
+  const response = await fetch(`${baseUrl}/api/auth/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "A", email: "not-an-email", password: "short" }),
+  });
+
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).success, false);
 });
 
 test("health reports MongoDB readiness with a service-unavailable status", async () => {
@@ -83,7 +146,7 @@ test("community route submission validates Point and LineString coordinate range
     `${baseUrl}/api/transport/community-routes`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders,
       body: JSON.stringify({
         routeName: "Qingqi corridor",
         transportType: "qingqi",
@@ -105,7 +168,7 @@ test("community route submission validates Point and LineString coordinate range
     `${baseUrl}/api/transport/community-routes`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders,
       body: JSON.stringify({
         routeName: "Qingqi corridor",
         transportType: "qingqi",
@@ -140,11 +203,12 @@ test("list and analytics query limits reject values above the configured cap", a
   const responses = await Promise.all([
     fetch(`${baseUrl}/api/hazards?limit=101`),
     fetch(`${baseUrl}/api/transport/routes?limit=101`),
+    fetch(`${baseUrl}/api/transport/community-routes?limit=101`),
     fetch(`${baseUrl}/api/hazards/analytics?days=366`),
   ]);
 
   assert.deepEqual(
     responses.map((response) => response.status),
-    [400, 400, 400],
+    [400, 400, 400, 400],
   );
 });

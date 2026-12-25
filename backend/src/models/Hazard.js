@@ -25,6 +25,7 @@ const pointSchema = new mongoose.Schema(
 const hazardSchema = new mongoose.Schema(
   {
     title: { type: String, required: true, trim: true },
+    description: { type: String, trim: true, maxlength: 1000, default: "" },
     type: {
       type: String,
       enum: ["flood", "jam", "block", "accident"],
@@ -53,6 +54,11 @@ const hazardSchema = new mongoose.Schema(
     },
     isAiClassified: { type: Boolean, default: false },
     confirmationsCount: { type: Number, min: 0, default: 0 },
+    reportedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
     confirmedBy: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     confirmationClientKeys: {
       type: [String],

@@ -15,8 +15,8 @@ function getAllowedOrigins() {
 function getCorsOptions() {
   return {
     origin: getAllowedOrigins(),
-    methods: ["GET", "POST", "PATCH", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "X-Client-Key"],
+    methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Authorization", "Content-Type", "X-Client-Key"],
     optionsSuccessStatus: 204,
   };
 }

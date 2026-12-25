@@ -3,7 +3,9 @@ const { test } = require("node:test");
 const { getCorsOptions, getSocketOptions } = require("../src/config/network");
 const CommunityRouteReport = require("../src/models/CommunityRouteReport");
 const Hazard = require("../src/models/Hazard");
+const SavedJourney = require("../src/models/SavedJourney");
 const TransportRoute = require("../src/models/TransportRoute");
+const User = require("../src/models/User");
 const {
   isGeoJsonLineStringCoordinates,
   isGeoJsonPointCoordinates,
@@ -66,6 +68,33 @@ test("Mongoose models reject out-of-range Points and route paths", async () => {
     stops: [{ name: "A", location: validPoint(67, 91) }],
   });
 
+  test("user JSON never exposes password hashes", () => {
+    const user = new User({
+      name: "Test Citizen",
+      email: "citizen@example.com",
+      passwordHash: "private-hash",
+    });
+    const publicUser = user.toJSON();
+
+    assert.equal(publicUser.passwordHash, undefined);
+  });
+
+  test("saved journey model validates ownership and estimates", async () => {
+    const journey = new SavedJourney({
+      origin: "Saddar",
+      destination: "NIPA",
+      mode: "BRT",
+      segments: ["Public Bus", "BRT"],
+      estimatedDurationMinutes: 55,
+      estimatedFarePKR: { min: 80, max: 250 },
+    });
+
+    await assert.rejects(journey.validate(), /user/);
+    journey.user = "507f1f77bcf86cd799439011";
+    journey.estimatedFarePKR.max = -1;
+    await assert.rejects(journey.validate(), /estimatedFarePKR.max/);
+  });
+
   await assert.rejects(hazard.validate(), /location.coordinates/);
   await assert.rejects(routeReport.validate(), /routePath.coordinates/);
   await assert.rejects(transportRoute.validate(), /stops.0.location.coordinates/);
@@ -83,6 +112,8 @@ test("Express and Socket.IO share the same CORS options", () => {
       "https://admin.example",
     ]);
     assert.ok(corsOptions.allowedHeaders.includes("X-Client-Key"));
+    assert.ok(corsOptions.allowedHeaders.includes("Authorization"));
+    assert.ok(corsOptions.methods.includes("DELETE"));
   } finally {
     if (previousOrigins === undefined) {
       delete process.env.CORS_ORIGIN;
