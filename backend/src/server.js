@@ -8,11 +8,32 @@ const { getSocketOptions } = require("./config/network");
 const { getJwtSecret } = require("./middleware/requireAuth");
 const createApp = require("./app");
 
+let connectionPromise;
+
+async function ensureDatabaseConnection() {
+  if (mongoose.connection.readyState === 1) {
+    return;
+  }
+
+  if (!connectionPromise) {
+    connectionPromise = connectDB().catch((error) => {
+      connectionPromise = undefined;
+      throw error;
+    });
+  }
+
+  await connectionPromise;
+}
+
+const app = createApp(
+  null,
+  process.env.VERCEL ? ensureDatabaseConnection : null,
+);
+
 async function startServer() {
   getJwtSecret();
-  await connectDB();
+  await ensureDatabaseConnection();
 
-  const app = createApp();
   const httpServer = createServer(app);
   const io = new Server(httpServer, getSocketOptions());
   app.set("io", io);
@@ -56,4 +77,5 @@ if (require.main === module) {
   });
 }
 
-module.exports = { startServer };
+module.exports = app;
+module.exports.startServer = startServer;
