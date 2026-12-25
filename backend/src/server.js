@@ -70,12 +70,5 @@ async function startServer() {
   }
 }
 
-if (require.main === module && !process.env.VERCEL) {
-  startServer().catch((error) => {
-    console.error("Server startup failed:", error);
-    process.exitCode = 1;
-  });
-}
-
 module.exports = app;
 module.exports.startServer = startServer;
